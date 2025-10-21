@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script src="https://cdn.jsdelivr.net/gh/aframevr/aframe@1c2407b26c61958baa93967b5412487cd94b290b/dist/aframe-master.min.js"></script>
+    <script src="https://raw.githack.com/AR-js-org/AR.js/master/aframe/build/aframe-ar-nft.js"></script>
+
+    <style>
+      .arjs-loader {
+        height: 100%;
+        width: 100%;
+        position: absolute;
+        top: 0;
+        left: 0;
+        background-color: rgba(0, 0, 0, 0.8);
+        z-index: 9999;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+      }
+
+      .arjs-loader div {
+        text-align: center;
+        font-size: 1.25em;
+        color: white;
+      }
+    </style>
+  </head>
+
+  <body style="margin: 0px; overflow: hidden;">
+    <div class="arjs-loader">
+      <div>Loading, please wait...</div>
+    </div>
+
+    <a-scene
+      vr-mode-ui="enabled: false;"
+      renderer="logarithmicDepthBuffer: true;"
+      embedded
+      arjs="trackingMethod: best; sourceType: webcam; debugUIEnabled: false;"
+    >
+      <a-nft
+        id="nft-marker"
+        type="nft"
+        url=""
+        smooth="true"
+        smoothCount="10"
+        smoothTolerance=".01"
+        smoothThreshold="5"
+      >
+        <a-entity
+          id="ar-model"
+          gltf-model=""
+          scale="0.5 0.5 0.5"
+          position="120 0 -200"
+          rotation="-90 0 0"
+          ar-stabilizer="
+            freezeThreshold: 0.5;
+            unfreezeThreshold: 5;
+            smoothingFactor: 0.15;
+            rotationSmoothingFactor: 0.2;
+            deadZone: 0.1;
+            freezeDelay: 100;
+          "
+        >
+        </a-entity>
+      </a-nft>
+      <a-entity camera></a-entity>
+    </a-scene>
+
+    <script>
+      // ========================================
+      // DYNAMIC ROUTE CONFIGURATION
+      // ========================================
+
+      // Get current base URL of the site
+      const getBaseURL = () => {
+        const path = window.location.pathname;
+        const directory = path.substring(0, path.lastIndexOf('/'));
+        return window.location.origin + directory;
+      };
+
+      // Configure URLs dynamically on load
+      document.addEventListener('DOMContentLoaded', function () {
+        const baseURL = getBaseURL();
+
+        // Configure NFT marker path (relative)
+        const nftMarker = document.querySelector('#nft-marker');
+        // Option 1: Simple relative path (folder 'target' in same directory)
+        nftMarker.setAttribute('url', baseURL + '/target');
+
+        // Option 2: If it's in a specific subfolder, uncomment:
+        // nftMarker.setAttribute('url', baseURL + '/assets/nft/target');
+
+        // Configure 3D model path (relative)
+        const model = document.querySelector('#ar-model');
+        // Option 1: Model in same directory
+        model.setAttribute('gltf-model', baseURL + '/modello.glb');
+
+        // Option 2: If it's in a specific subfolder, uncomment:
+        // model.setAttribute('gltf-model', baseURL + '/assets/models/scene.gltf');
+      });
+
+      // ========================================
+      // Advanced stabilizer component for AR
+      // ========================================
+      AFRAME.registerComponent('ar-stabilizer', {
+        schema: {
+          freezeThreshold: {
+            type: 'number',
+            default: 0.5, // Threshold to freeze (minimal movement)
+          },
+          unfreezeThreshold: {
+            type: 'number',
+            default: 5, // Threshold to unfreeze (significant movement)
+          },
+          smoothingFactor: {
+            type: 'number',
+            default: 0.15, // EMA smoothing factor for position
+          },
+          rotationSmoothingFactor: {
+            type: 'number',
+            default: 0.2, // Smoothing factor for rotation
+          },
+          deadZone: {
+            type: 'number',
+            default: 0.1, // Dead zone to ignore micro-movements
+          },
+          freezeDelay: {
+            type: 'number',
+            default: 100, // Delay in ms before freezing
+          },
+        },
+
+        init: function () {
+          this.targetPosition = new THREE.Vector3();
+          this.targetRotation = new THREE.Quaternion();
+          this.targetScale = new THREE.Vector3(1, 1, 1);
+
+          this.smoothedPosition = new THREE.Vector3();
+          this.smoothedRotation = new THREE.Quaternion();
+          this.smoothedScale = new THREE.Vector3(1, 1, 1);
+
+          this.frozenPosition = null;
+          this.frozenRotation = null;
+          this.frozenScale = null;
+
+          this.isFrozen = false;
+          this.isTracking = false;
+          this.lastMovementTime = Date.now();
+          this.lastSignificantMovement = Date.now();
+
+          this.previousPosition = new THREE.Vector3();
+          this.previousRotation = new THREE.Quaternion();
+
+          // Variables for tracking detection
+          this.nftMarker = this.el.parentEl;
+          this.hasInitialized = false;
+
+          // Detect when the marker is found
+          this.nftMarker.addEventListener('markerFound', () => {
+            this.onMarkerFound();
+          });
+
+          this.nftMarker.addEventListener('markerLost', () => {
+            this.onMarkerLost();
+          });
+
+          // Initialize with current position
+          this.smoothedPosition.copy(this.el.object3D.position);
+          this.smoothedRotation.copy(this.el.object3D.quaternion);
+          this.smoothedScale.copy(this.el.object3D.scale);
+        },
+
+        onMarkerFound: function () {
+          this.isTracking = true;
+          this.isFrozen = false;
+          this.hasInitialized = true;
+          this.lastSignificantMovement = Date.now();
+
+          // Initialize smoothed positions
+          if (!this.hasInitialized) {
+            this.smoothedPosition.copy(this.el.object3D.position);
+            this.smoothedRotation.copy(this.el.object3D.quaternion);
+            this.smoothedScale.copy(this.el.object3D.scale);
+          }
+        },
+
+        onMarkerLost: function () {
+          this.isTracking = false;
+          // Do not unfreeze immediately to keep model stable
+        },
+
+        tick: function (time, timeDelta) {
+          if (!this.isTracking) return;
+
+          // Get current marker (parent) transform
+          const parent = this.el.object3D.parent;
+          if (!parent) return;
+
+          // Calculate target world position
+          this.targetPosition.setFromMatrixPosition(parent.matrixWorld);
+          parent.getWorldQuaternion(this.targetRotation);
+          parent.getWorldScale(this.targetScale);
+
+          // Calculate movement since last frame
+          const positionDelta = this.targetPosition.distanceTo(this.previousPosition);
+          const rotationDelta = this.targetRotation.angleTo(this.previousRotation);
+
+          // Dead zone: ignore micro-movements
+          if (positionDelta < this.data.deadZone && rotationDelta < this.data.deadZone * 0.1) {
+            // Insignificant movement, keep current state
+            if (!this.isFrozen && Date.now() - this.lastMovementTime > this.data.freezeDelay) {
+              this.freeze();
+            }
+          } else {
+            this.lastMovementTime = Date.now();
+
+            // Detect significant movement
+            if (
+              positionDelta > this.data.unfreezeThreshold ||
+              rotationDelta > this.data.unfreezeThreshold * 0.1
+            ) {
+              this.lastSignificantMovement = Date.now();
+              if (this.isFrozen) {
+                this.unfreeze();
+              }
+            }
+          }
+
+          // Update smoothed position
+          if (this.isFrozen) {
+            // Frozen: use frozen position
+            this.el.object3D.position.copy(this.frozenPosition);
+            this.el.object3D.quaternion.copy(this.frozenRotation);
+            this.el.object3D.scale.copy(this.frozenScale);
+          } else {
+            // Apply exponential smoothing (EMA)
+            this.applyExponentialSmoothing();
+
+            // Apply smoothed transforms
+            this.el.object3D.position.copy(this.smoothedPosition);
+            this.el.object3D.quaternion.copy(this.smoothedRotation);
+            this.el.object3D.scale.copy(this.smoothedScale);
+          }
+
+          // Save position for next frame
+          this.previousPosition.copy(this.targetPosition);
+          this.previousRotation.copy(this.targetRotation);
+        },
+
+        applyExponentialSmoothing: function () {
+          const alpha = this.data.smoothingFactor;
+          const alphaRot = this.data.rotationSmoothingFactor;
+
+          // EMA for position: smoothed = alpha * target + (1 - alpha) * smoothed
+          this.smoothedPosition.lerp(this.targetPosition, alpha);
+
+          // EMA for rotation using slerp (spherical interpolation)
+          this.smoothedRotation.slerp(this.targetRotation, alphaRot);
+
+          // EMA for scale
+          this.smoothedScale.lerp(this.targetScale, alpha);
+        },
+
+        freeze: function () {
+          if (!this.isFrozen) {
+            this.isFrozen = true;
+            this.frozenPosition = this.smoothedPosition.clone();
+            this.frozenRotation = this.smoothedRotation.clone();
+            this.frozenScale = this.smoothedScale.clone();
+          }
+        },
+
+        unfreeze: function () {
+          if (this.isFrozen) {
+            this.isFrozen = false;
+            // Smooth transition from frozen position
+            this.smoothedPosition.copy(this.frozenPosition);
+            this.smoothedRotation.copy(this.frozenRotation);
+            this.smoothedScale.copy(this.frozenScale);
+          }
+        },
+      });
+    </script>
+  </body>
+</html>
